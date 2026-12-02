@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test double for qrencode: prints its arguments instead of a QR code.
+echo "QR:$*"

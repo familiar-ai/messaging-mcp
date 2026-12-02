@@ -1,0 +1,47 @@
+#!/usr/bin/env bun
+// Test double for signal-cli link and -o json send. Appends its argv plus "stdin=<text>" to FAKE_LOG, then acts on the file FAKE_MODE.
+// The reply shapes and exit codes follow SendMessageResultUtils.outputResult and man/signal-cli.1.adoc: "hang" waits while the
+// file says hang, "unregistered", "untrusted" and "rate_limited" print that failure with its exit code, "network" a network
+// failure (exit 1), "crash" exits 2 with no output, the modes below print the reply named, anything else succeeds.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+if (process.env.FAKE_CALLS) appendFileSync(process.env.FAKE_CALLS, `signal-cli ${args.join(" ")}\n`);
+const mode = () => (existsSync(process.env.FAKE_MODE!) ? readFileSync(process.env.FAKE_MODE!, "utf8").trim() : "");
+if (args.includes("link")) {
+  // Prints the URI as signal-cli link does, then "links" by writing accounts.json the way signal-cli stores the account.
+  // "link-escape" appends a terminal escape to the URI, "link-hang" waits as if no phone scanned it.
+  const data = join(args[args.indexOf("--config") + 1]!, "data");
+  console.log(`sgnl://linkdevice?uuid=FAKE&pub_key=FAKE${mode() === "link-escape" ? "\x1b]0;owned\x07" : ""}`);
+  while (mode() === "link-hang") await Bun.sleep(20);
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "accounts.json"), JSON.stringify({ accounts: [{ path: "1", environment: "LIVE", number: "+15550001111", uuid: "x" }], version: 2 }));
+  console.log("Associated with: +15550001111");
+}
+if (args.includes("send")) {
+  const text = await new Response(Bun.stdin.stream()).text();
+  appendFileSync(process.env.FAKE_LOG!, `${JSON.stringify(["signal-cli", ...args, `stdin=${text}`])}\n`);
+  while (mode() === "hang") await Bun.sleep(20);
+  const to = args.at(-1)!;
+  const reply = (types: string[], code: number, cut = false) => {
+    const recipientAddress = to.startsWith("+") ? { uuid: null, number: to, username: null } : { uuid: to, number: null, username: null };
+    const json = JSON.stringify({ timestamp: 1700000000000, results: types.map((type) => ({ recipientAddress, type })) });
+    console.log(cut ? json.slice(0, 40) : json);
+    if (code) console.error("Failed to send message");
+    process.exit(code);
+  };
+  // The last four do not match signal-cli's documented behavior, so the backend must read them as unknown.
+  const modes: Record<string, [string[], number, boolean?]> = {
+    unregistered: [["UNREGISTERED_FAILURE"], 1],
+    untrusted: [["IDENTITY_FAILURE"], 4],
+    rate_limited: [["RATE_LIMIT_FAILURE"], 5],
+    network: [["NETWORK_FAILURE"], 1],
+    unregistered_exit4: [["UNREGISTERED_FAILURE"], 4],
+    success_exit1: [["SUCCESS"], 1],
+    mixed: [["SUCCESS", "IDENTITY_FAILURE"], 0],
+    truncated: [["SUCCESS"], 0, true],
+  };
+  if (mode() === "crash") process.exit(2);
+  reply(...(modes[mode()] ?? [["SUCCESS"], 0]));
+}

@@ -1,0 +1,31 @@
+#!/usr/bin/env bun
+// Test double for wacli 0.26.0. --chat also matches rows under a @lid JID mapped by FAKE_DATA.wacliLid.
+import { appendFileSync, readFileSync } from "node:fs";
+
+const args = process.argv.slice(2);
+if (process.env.FAKE_CALLS) appendFileSync(process.env.FAKE_CALLS, `wacli ${args.join(" ")}\n`);
+const command = args.filter((arg) => !arg.startsWith("--")).slice(0, 2).join(" ");
+const option = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+const reply = (data: object) => console.log(JSON.stringify({ success: true, data, error: null }));
+if (command === "messages list") {
+  const { wacli, wacliLid } = JSON.parse(readFileSync(process.env.FAKE_DATA!, "utf8"));
+  const chat = option("chat");
+  const rows = wacli.filter(
+    (m: { ChatJID: string; Timestamp: string }) =>
+      Date.parse(m.Timestamp) >= Date.parse(option("after")!) && (!chat || m.ChatJID === chat || wacliLid[m.ChatJID] === chat),
+  );
+  // A nil Go slice marshals as null.
+  reply({
+    messages: rows.length ? rows : null,
+    fts: true,
+    page: { has_more: false, next_cursor: null },
+    source: { last_sync_at: null, scope: "local_archive" },
+  });
+}
+if (command === "auth status") reply({ authenticated: true, linked_jid: "15550001111:3@s.whatsapp.net", phone: "15550001111" });
+if (command === "send text") {
+  appendFileSync(process.env.FAKE_LOG!, `${JSON.stringify(["wacli", ...args])}\n`);
+  reply({ sent: true, to: option("to"), id: "3EB0FAKE" });
+}
+if (command === "sync") process.on("SIGTERM", () => (appendFileSync(process.env.FAKE_CALLS ?? "/dev/null", "wacli sync stopped\n"), process.exit(0)));
+if (command === "sync") for (const ppid = process.ppid; process.ppid === ppid; ) await Bun.sleep(200);

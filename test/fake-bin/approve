@@ -1,0 +1,10 @@
+#!/bin/sh
+# Test double for an approval_command. Copies its stdin to FAKE_APPROVAL_LOG, then acts on its first argument:
+# "yes" exits 0 (approve), "no" exits 1 (deny), "hang" never exits.
+cat >> "${FAKE_APPROVAL_LOG:-/dev/null}"
+echo >> "${FAKE_APPROVAL_LOG:-/dev/null}"
+case "$1" in
+  yes) exit 0 ;;
+  hang) exec sleep 600 ;;
+  *) exit 1 ;;
+esac

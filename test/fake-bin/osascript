@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test double for /usr/bin/osascript: Automation granted.
+echo Messages
